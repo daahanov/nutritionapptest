@@ -1,6 +1,6 @@
-// Сервис-воркер КБЖУ (сборка bb97dc2f)
-const CACHE = 'kbju-bb97dc2f';
-const SHELL = ['./', 'index.html', 'config.js', 'backend-supabase.js', 'vendor/supabase.js', 'manifest.webmanifest', 'icons/icon-192.png'];
+// Сервис-воркер КБЖУ (сборка 53fabc69)
+const CACHE = 'kbju-53fabc69';
+const SHELL = ['./', 'index.html', 'config.js', 'backend-supabase.js', 'vendor/supabase.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge-96.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => null)))).then(() => self.skipWaiting()));
 });
@@ -25,7 +25,7 @@ self.addEventListener('push', e => {
     tag: d.tag || 'kbju',
     renotify: !!d.tag,
     icon: 'icons/icon-192.png',
-    badge: 'icons/icon-192.png',
+    badge: 'icons/badge-96.png',
     data: { url: d.url || './' },
   }));
 });
@@ -34,7 +34,7 @@ self.addEventListener('notificationclick', e => {
   const target = new URL((e.notification.data && e.notification.data.url) || './', self.registration.scope).href;
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
     for (const c of list) {
-      if (c.url.startsWith(self.registration.scope) && 'focus' in c) { c.postMessage({ type: 'goto', hash: '#measures' }); return c.focus(); }
+      if (c.url.startsWith(self.registration.scope) && 'focus' in c) { c.postMessage({ type: 'goto', hash: new URL(target).hash || '#measures' }); return c.focus(); }
     }
     return self.clients.openWindow(target);
   }));

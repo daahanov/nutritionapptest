@@ -214,6 +214,7 @@
     el.style.cssText = 'position:fixed;inset:0;z-index:300;background:var(--bg,#fff);display:none;align-items:center;justify-content:center;padding:24px;overflow:auto;';
     el.innerHTML =
       '<div style="max-width:320px;width:100%;">' +
+      '<img src="icons/icon-192.png" alt="" width="84" height="84" style="display:block;margin:0 auto 10px;border-radius:20px;">' +
       '<p style="font-size:18px;font-weight:700;margin:0 0 4px;text-align:center;">КБЖУ</p>' +
       '<p id="au-sub" style="font-size:12px;color:var(--muted,#888);margin:0 0 16px;text-align:center;">Вход в приложение</p>' +
       '<div id="au-name-wrap" style="display:none;"><label class="np-label" style="margin-top:0;">Ваше имя</label><input id="au-name" class="np-input" autocomplete="name" placeholder="Как к вам обращаться"></div>' +

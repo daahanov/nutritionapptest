@@ -9,8 +9,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="КБЖУ">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<meta name="theme-color" content="#16a34a">
-<meta name="theme-color" content="#16a34a">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<meta name="theme-color" content="#262020">
 <style>
   :root {
     --bg: #f4f4f5; --surface: #ffffff; --surface2: #f7f7f8; --border: #e5e5e7;
@@ -81,6 +82,20 @@
   .m-banner b { font-weight: 700; }
   .m-sched { padding: 10px 16px 0; }
   .m-sched .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+  .chip .cdot, .ch-cap .cdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+  .ch-goal-line { stroke: var(--text2); stroke-width: 1; stroke-dasharray: 3 3; }
+  .ch-goal-flag { fill: var(--surface); stroke: var(--text2); stroke-width: 1.3; cursor: pointer; }
+  .ch-goal-flag.sel { fill: var(--text2); }
+  .ch-goal-txt { fill: var(--text2); font-size: 8.5px; font-weight: 700; text-anchor: middle; pointer-events: none; }
+  .ch-goal-txt.sel { fill: var(--surface); }
+  .ch-selline { stroke: var(--accent); stroke-width: 1; opacity: 0.45; }
+  .ch-band { fill: transparent; cursor: pointer; }
+  .ch-zero { stroke: var(--text2); stroke-width: 1; opacity: 0.7; }
+  .ch-cap .cap-row { display: block; text-align: center; }
+  .ch-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+  .ch-table th, .ch-table td { padding: 4px 3px; text-align: center; }
+  .ch-table th { font-weight: 600; color: var(--text2); font-size: 10.5px; }
+  .ch-table th:first-child, .ch-table td:first-child { text-align: left; }
   .ch-wrap { padding: 4px 16px 12px; }
   svg.chart { width: 100%; height: auto; display: block; }
   .ch-grid { stroke: var(--border); stroke-width: 0.5; }
@@ -359,6 +374,7 @@
       <span class="title">Мои цели</span>
       <span style="width:28px"></span>
     </div>
+    <div id="push-card-goals"></div>
     <div id="goals-view"></div>
   </div>
 
@@ -383,7 +399,7 @@
       <div style="display:flex; align-items:center; gap:14px; justify-content:center; margin: 10px 0 18px;">
         <button class="stepbtn" onclick="changeAmount(-1)">−</button>
         <div style="text-align:center; min-width:110px;">
-          <input type="number" id="qty-value" value="100" step="any" inputmode="decimal" oninput="onQtyInput(this.value)" onchange="renderQty()"
+          <input type="number" id="qty-value" value="100" step="any" inputmode="decimal" onfocus="this.select()" oninput="onQtyInput(this.value)" onchange="renderQty()"
             style="width:90px; text-align:center; font-size:24px; font-weight:600; border:none; background:transparent; color:var(--text); outline:none;" />
           <div id="qty-unit" style="font-size:12px; color:var(--muted);">грамм</div>
         </div>
@@ -517,8 +533,8 @@
     <p class="hint" style="padding-top:10px;" id="cnp-screen-hint">Продукт попадёт в базу клиента сразу, без подтверждения</p>
     <div class="list-pad" style="padding-top:4px;" id="cnp-host"></div>
     <div class="list-pad" id="cnp-delete-wrap" style="display:none; padding-top:6px; padding-bottom:24px;">
-      <button class="modal-btn" style="width:100%; padding:12px; color:var(--over); border-color:var(--over);" onclick="deleteTemplateProduct()">Удалить из общей базы</button>
-      <p class="hint" style="padding-left:0; text-align:center;">У клиентов, у которых этот продукт уже есть, он останется</p>
+      <button class="modal-btn" id="cnp-delete-btn" style="width:100%; padding:12px; color:var(--over); border-color:var(--over);" onclick="deleteFromForm()">Удалить из общей базы</button>
+      <p class="hint" id="cnp-delete-hint" style="padding-left:0; text-align:center;">У клиентов, у которых этот продукт уже есть, он останется</p>
     </div>
   </div>
 
@@ -556,6 +572,7 @@ function emptyMeals(){ return [ {name:'Завтрак',icon:'☀️',items:[]}, 
 // ---------- стартовые данные ----------
 const GOAL = { kcal: 1800, protein: 120, fat: 60, carbs: 190 };
 const DEFAULT_GOAL = { ...GOAL };
+const HIDDEN_BASE = []; // baseId продуктов общей базы, удалённых из персональной базы (чтобы синхронизация не вернула их обратно)
 const GOAL_EPOCH = '1970-01-01'; // «с самого начала»: первые цели действуют и за любые прошлые дни
 function freshGoalHistory(){ return [ { date: dateText(todayISO()), from: GOAL_EPOCH, goal: { ...DEFAULT_GOAL }, tol: { ...DEFAULT_TOLERANCE } } ]; } // новые сверху; from — с какого дня цели вступили в силу
 const GOAL_HISTORY = [];
@@ -673,9 +690,10 @@ function mergeBaseIntoCatalog(){ // докладывает в каталог т�
     PRODUCTS.forEach(p=>{ if(p.addedBy==null && p.id<=LEGACY_SEED_MAX_ID && PRODUCT_TEMPLATE.some(b=>b.baseId===p.id)){ p.baseId = p.id; changed++; } });
   }
   const have = new Set(PRODUCTS.filter(p=>p.baseId!=null).map(p=>p.baseId));
+  const hidden = new Set(HIDDEN_BASE); // эти продукты общей базы удалены из персональной базы
   const byKey = new Map(); PRODUCTS.forEach(p=>{ if(p.baseId==null) byKey.set(dupKey(p.name), p); });
   PRODUCT_TEMPLATE.forEach(b=>{
-    if(have.has(b.baseId)) return;
+    if(have.has(b.baseId) || hidden.has(b.baseId)) return;
     const k = dupKey(b.name), mine = byKey.get(k);
     if(mine){
       // продукт клиента с таким названием ещё на проверке / отклонён: ничего не трогаем и не пишем — решение придёт от тренера
@@ -892,7 +910,7 @@ function go(id){
   if(id==='screen-week') document.getElementById('nav-week').classList.add('active');
   if(id==='screen-products') document.getElementById('nav-products').classList.add('active');
   if(id==='screen-measures'){ document.getElementById('nav-measures').classList.add('active'); renderMeasures(); }
-  if(id==='screen-goals'){
+  if(id==='screen-goals'){ renderPushCard();
     document.getElementById('nav-goals').classList.add('active');
     markGoalsSeen();      // просмотрели — бейдж гаснет, изменения подсвечиваются
     renderGoalsView();
@@ -903,7 +921,7 @@ function go(id){
 const MEASURE_VIEW_KEY = 'kbju_measure_view_v1';
 let measureView = 'table';   // 'table' | 'charts'
 try{ const v = localStorage.getItem(MEASURE_VIEW_KEY); if(v==='table' || v==='charts') measureView = v; }catch(e){}
-let measureMetric = 'weight', chartSel = null, editingMeasure = null;
+let editingMeasure = null;
 const EVENING_HOUR = 18;     // с этого часа накануне приложение напоминает про завтрашние замеры
 const MONTHS_SHORT = ['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'];
 const fmtVal = v => String(Math.round(v*100)/100).replace('.', ',');
@@ -983,43 +1001,130 @@ function measuresTableHTML(readonly){
   }).join('');
   return `<div class="list-pad"><table class="ktable m-table"><colgroup><col style="width:17%">${MEASURE_FIELDS.map(()=>'<col style="width:13.8%">').join('')}</colgroup><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>${readonly ? '' : '<p class="hint" style="padding-left:0">Нажмите на строку, чтобы изменить или удалить замеры. Мелкие цифры — изменение к предыдущему замеру</p>'}</div>`;
 }
-function chartSVG(pts, unit){
-  const W = 320, H = 190, L = 40, R = 14, T = 14, B = 28;
-  const vals = pts.map(p=>p.v), lo0 = Math.min(...vals), hi0 = Math.max(...vals), pad = (hi0-lo0)*0.18 || 1;
-  const lo = lo0-pad, hi = hi0+pad;
-  const t0 = parseISO(pts[0].date).getTime(), t1 = parseISO(pts[pts.length-1].date).getTime();
-  const x = d => t1===t0 ? (L + (W-L-R)/2) : L + (parseISO(d).getTime()-t0)/(t1-t0)*(W-L-R);
-  const y = v => T + (1-(v-lo)/(hi-lo))*(H-T-B);
-  const grid = [0,1,2,3].map(i=>{ const v = lo + (hi-lo)*i/3; return `<line class="ch-grid" x1="${L}" x2="${W-R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="ch-txt" x="${L-5}" y="${(y(v)+3.5).toFixed(1)}" text-anchor="end">${fmtVal(Math.round(v*10)/10)}</text>`; }).join('');
-  const line = pts.length>1 ? `<polyline class="ch-line" points="${pts.map(p=>x(p.date).toFixed(1)+','+y(p.v).toFixed(1)).join(' ')}"/>` : '';
-  const sel = chartSel!=null && chartSel<pts.length ? chartSel : pts.length-1;
-  const dots = pts.map((p,i)=>`<circle class="ch-dot${i===sel?' sel':''}" cx="${x(p.date).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="${i===sel?4.5:3.5}"/><circle class="ch-hit" data-i="${i}" cx="${x(p.date).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="14" onclick="pickChartPoint(${i})"/>`).join('');
-  const idxs = pts.length>=3 ? [0, Math.floor((pts.length-1)/2), pts.length-1] : pts.map((_,i)=>i);
-  const xl = [...new Set(idxs)].map((i,k,a)=>`<text class="ch-txt" x="${x(pts[i].date).toFixed(1)}" y="${H-8}" text-anchor="${i===0 && a.length>1 ? 'start' : i===pts.length-1 && a.length>1 ? 'end' : 'middle'}">${dateShort(pts[i].date)}</text>`).join('');
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="График замеров">${grid}${line}${dots}${xl}</svg>`;
+// --- график: несколько показателей на одном графике и отметки изменения целей ---
+const METRIC_COLORS = { weight:'#16a34a', neck:'#0ea5e9', chest:'#a855f7', waist1:'#f59e0b', waist2:'#ef4444', hips:'#14b8a6' };
+const CHART_KEY = 'kbju_chart_sel_v1';
+let measureMetrics = ['weight'], chartMode = 'auto', chartSelKey = null; // выбранные показатели, шкала (auto / abs / pct), выбранная точка
+try{
+  const sv = JSON.parse(localStorage.getItem(CHART_KEY) || 'null');
+  if(sv && Array.isArray(sv.m)){ const ok = sv.m.filter(k=>Object.prototype.hasOwnProperty.call(METRIC_COLORS, k)); if(ok.length) measureMetrics = ok; }
+  if(sv && (sv.mode==='abs' || sv.mode==='pct')) chartMode = sv.mode;
+}catch(e){}
+function saveChartSel(){ try{ localStorage.setItem(CHART_KEY, JSON.stringify({ m: measureMetrics, mode: chartMode })); }catch(e){} }
+const signedVal = d => d===0 ? '0' : (d>0 ? '+' : '−') + fmtVal(Math.abs(d));
+function effectiveChartMode(series){ // у показателей в разных единицах (кг и см) шкала «значения» неудобна: по умолчанию показываем изменение в %
+  if(series.length<2) return 'abs';
+  if(chartMode==='abs' || chartMode==='pct') return chartMode;
+  return new Set(series.map(x=>x.f.unit)).size>1 ? 'pct' : 'abs';
+}
+function goalChangeEvents(minDate){ // когда тренер менял цели (кроме самых первых) и что именно изменил
+  const out = [];
+  for(let i=0;i<GOAL_HISTORY.length-1;i++){
+    const h = GOAL_HISTORY[i], prev = GOAL_HISTORY[i+1];
+    if(!h.from || h.from===GOAL_EPOCH || h.from<minDate || h.from>todayISO()) continue;
+    const parts = goalDelta(h.goal, prev.goal);
+    if(h.tol && prev.tol){ const tp = goalDelta(h.tol, prev.tol); if(tp.length) parts.push('допуск: ' + tp.join(', ')); }
+    if(parts.length) out.push({ from: h.from, text: parts.join(' · ') });
+  }
+  return out.sort((x, y)=> x.from < y.from ? -1 : 1);
+}
+function niceTicks(lo, hi, n){ // «круглые» деления оси: 1, 2, 2.5, 5 × степень десяти
+  const range = hi - lo || 1, rough = range / n, mag = Math.pow(10, Math.floor(Math.log10(rough)));
+  const step = [1, 2, 2.5, 5, 10].map(m=>m*mag).find(x=>x >= rough) || 10*mag;
+  const out = [];
+  for(let v = Math.ceil(lo/step - 1e-9) * step; v <= hi + 1e-9; v += step) out.push(Math.round(v*1e6)/1e6);
+  return out.length>=2 ? out : [lo, hi];
+}
+function chartSVG(series, events, mode, selKey){
+  const W = 320, H = 214, L = 40, R = 14, T = events.length ? 28 : 14, B = 28;
+  const val = (s, p) => mode==='pct' ? (p.v / s.pts[0].v - 1) * 100 : p.v;
+  const dates = [...new Set(series.flatMap(s=>s.pts.map(p=>p.date)))].sort();
+  const lastDate = dates[dates.length-1], lastEv = events.length ? events[events.length-1].from : dates[0];
+  const d0 = dates[0], d1 = lastEv > lastDate ? lastEv : lastDate;
+  const vals = series.flatMap(s=>s.pts.map(p=>val(s, p))); if(mode==='pct') vals.push(0);
+  const lo0 = Math.min(...vals), hi0 = Math.max(...vals), pad = (hi0 - lo0) * 0.18 || 1, lo = lo0 - pad, hi = hi0 + pad;
+  const t0 = parseISO(d0).getTime(), t1 = parseISO(d1).getTime();
+  const x = d => t1===t0 ? (L + (W-L-R)/2) : L + (parseISO(d).getTime() - t0) / (t1 - t0) * (W-L-R);
+  const y = v => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const axis = v => mode==='pct' ? (v>0 ? '+' : v<0 ? '−' : '') + fmtVal(Math.abs(Math.round(v*10)/10)) + '%' : fmtVal(Math.round(v*10)/10);
+  const ticks = niceTicks(lo, hi, 5);
+  const grid = ticks.map(v=>{ const yy = y(v).toFixed(1); return `<line class="ch-grid" x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}"/><text class="ch-txt" x="${L-5}" y="${(y(v)+3.5).toFixed(1)}" text-anchor="end">${axis(v)}</text>`; }).join('');
+  const zero = mode==='pct' ? `<line class="ch-zero" x1="${L}" x2="${W-R}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}"/>` : '';
+  const selDate = selKey.startsWith('d:') ? selKey.slice(2) : null, selGoal = selKey.startsWith('g:') ? selKey.slice(2) : null;
+  const goalLines = events.map(e=>`<line class="ch-goal-line" x1="${x(e.from).toFixed(1)}" x2="${x(e.from).toFixed(1)}" y1="${T-4}" y2="${H-B}"/>`).join('');
+  const selLine = selDate ? `<line class="ch-selline" x1="${x(selDate).toFixed(1)}" x2="${x(selDate).toFixed(1)}" y1="${T}" y2="${H-B}"/>` : '';
+  const lines = series.map(s=> s.pts.length>1 ? `<polyline class="ch-line" style="stroke:${s.color}" data-k="${s.f.k}" points="${s.pts.map(p=>x(p.date).toFixed(1)+','+y(val(s,p)).toFixed(1)).join(' ')}"/>` : '').join('');
+  const dots = series.map(s=>s.pts.map(p=>{
+    const sel = p.date===selDate, st = sel ? `fill:var(--surface);stroke:${s.color};stroke-width:2.5` : `fill:${s.color}`;
+    return `<circle class="ch-dot${sel?' sel':''}" style="${st}" data-k="${s.f.k}" cx="${x(p.date).toFixed(1)}" cy="${y(val(s,p)).toFixed(1)}" r="${sel?4.5:3.5}"/>`;
+  }).join('')).join('');
+  const bands = dates.map(dt=>`<rect class="ch-band" x="${(x(dt)-11).toFixed(1)}" y="${T}" width="22" height="${H-T-B}" onclick="pickChartDate('${dt}')"/>`).join('');
+  const flags = events.map(e=>{ const sel = e.from===selGoal, cx = x(e.from).toFixed(1);
+    return `<circle class="ch-goal-flag${sel?' sel':''}" data-from="${e.from}" cx="${cx}" cy="12" r="8" onclick="pickChartGoal('${e.from}')"/><text class="ch-goal-txt${sel?' sel':''}" x="${cx}" y="15">Ц</text>`; }).join('');
+  const idxs = dates.length>=3 ? [0, Math.floor((dates.length-1)/2), dates.length-1] : dates.map((_, i)=>i);
+  const xl = [...new Set(idxs)].map((i, k, arr)=>`<text class="ch-txt" x="${x(dates[i]).toFixed(1)}" y="${H-8}" text-anchor="${i===0 && arr.length>1 ? 'start' : i===dates.length-1 && arr.length>1 ? 'end' : 'middle'}">${dateShort(dates[i])}</text>`).join('');
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="График замеров">${grid}${zero}${goalLines}${selLine}${lines}${dots}${bands}${flags}${xl}</svg>`;
 }
 function measuresChartsHTML(){
-  const chips = MEASURE_FIELDS.map(f=>`<button class="chip${f.k===measureMetric?' on':''}" onclick="setMeasureMetric('${f.k}')">${f.label}</button>`).join('');
-  const f = MEASURE_FIELDS.find(x=>x.k===measureMetric) || MEASURE_FIELDS[0];
-  const pts = MEASURES.filter(m=>typeof m[f.k]==='number').map(m=>({ date: m.date, v: m[f.k] }));
+  const chips = MEASURE_FIELDS.map(f=>{ const on = measureMetrics.includes(f.k); return `<button class="chip${on?' on':''}" onclick="toggleMeasureMetric('${f.k}')">${on ? `<i class="cdot" style="background:${METRIC_COLORS[f.k]}"></i>` : ''}${f.label}</button>`; }).join('');
   const head = `<div class="viewtoggle" style="flex-wrap:wrap;padding-bottom:6px;">${chips}</div>`;
-  if(!pts.length) return head + `<p class="hint">Для «${f.label}» пока нет значений</p>`;
-  const sel = chartSel!=null && chartSel<pts.length ? chartSel : pts.length-1;
-  const sp = pts[sel], prev = pts[sel-1];
-  const dPrev = prev ? Math.round((sp.v-prev.v)*100)/100 : null;
-  const first = pts[0], last = pts[pts.length-1], dAll = Math.round((last.v-first.v)*100)/100;
-  const signed = d => d===0 ? '0' : (d>0 ? '+' : '−') + fmtVal(Math.abs(d));
-  const cap = `${dateShort(sp.date)}: <b>${fmtVal(sp.v)} ${f.unit}</b>${dPrev!==null ? ` <span class="muted">(${signed(dPrev)} к предыдущему)</span>` : ''}`;
-  const stats = pts.length>1 ? `<div class="ch-stats"><div>Было<b>${fmtVal(first.v)} ${f.unit}</b></div><div>Стало<b>${fmtVal(last.v)} ${f.unit}</b></div><div>За всё время<b>${signed(dAll)} ${f.unit}</b></div></div>` : '<p class="hint" style="text-align:center">Для линии нужно хотя бы два замера</p>';
-  return head + `<div class="ch-wrap">${chartSVG(pts, f.unit)}<div class="ch-cap">${cap}</div>${stats}</div>`;
+  const series = measureMetrics.map(k=>{ const f = MEASURE_FIELDS.find(x=>x.k===k); return { f, color: METRIC_COLORS[k], pts: MEASURES.filter(m=>typeof m[k]==='number').map(m=>({ date: m.date, v: m[k] })) }; });
+  const filled = series.filter(x=>x.pts.length);
+  if(!filled.length) return head + `<p class="hint">Для ${series.length>1 ? 'выбранных показателей' : '«' + series[0].f.label + '»'} пока нет значений</p>`;
+  const mode = effectiveChartMode(filled);
+  const dates = [...new Set(filled.flatMap(x=>x.pts.map(p=>p.date)))].sort();
+  const events = goalChangeEvents(dates[0]);
+  const want = chartSelKey && ((chartSelKey.startsWith('d:') && dates.includes(chartSelKey.slice(2))) || (chartSelKey.startsWith('g:') && events.some(e=>e.from===chartSelKey.slice(2))));
+  const selKey = want ? chartSelKey : 'd:' + dates[dates.length-1];
+  // подпись выбранной точки
+  let cap;
+  if(selKey.startsWith('g:')){
+    const ev = events.find(e=>e.from===selKey.slice(2));
+    cap = `<span class="cap-row"><b>${dateShort(ev.from)}</b>: тренер изменил цели</span><span class="cap-row muted">${ev.text}</span>`;
+  } else {
+    const dt = selKey.slice(2);
+    const rowsC = filled.map(x=>{
+      const i = x.pts.findIndex(p=>p.date===dt); if(i<0) return '';
+      const p = x.pts[i], prev = x.pts[i-1], d = prev ? Math.round((p.v - prev.v)*100)/100 : null;
+      return `<span class="cap-row"><i class="cdot" style="background:${x.color}"></i>${filled.length>1 ? x.f.label + ' ' : ''}<b>${fmtVal(p.v)} ${x.f.unit}</b>${d!==null ? ` <span class="muted">(${signedVal(d)} к предыдущему)</span>` : ''}</span>`;
+    }).filter(Boolean);
+    cap = filled.length>1 ? `<span class="cap-row"><b>${dateShort(dt)}</b></span>${rowsC.join('')}` : `${dateShort(dt)}: ${rowsC[0].replace(/^<span class="cap-row">/, '').replace(/<\/span>$/, '').replace(/^<i[^>]*><\/i>/, '')}`;
+  }
+  // шкала: значения или изменение в % (когда показатели в разных единицах)
+  const mixed = new Set(filled.map(x=>x.f.unit)).size>1;
+  const modeBar = filled.length>1 ? `<div class="viewtoggle" style="padding:0 16px 6px;"><button class="chip${mode==='abs'?' on':''}" onclick="setChartMode('abs')">Значения</button><button class="chip${mode==='pct'?' on':''}" onclick="setChartMode('pct')">Изменение, %</button></div>${mode==='abs' && mixed ? '<p class="hint" style="text-align:center;padding-top:0">Шкала общая для кг и см. Для сравнения динамики удобнее «Изменение, %»</p>' : ''}${mode==='pct' ? '<p class="hint" style="text-align:center;padding-top:0">Изменение каждого показателя в процентах к его первому замеру</p>' : ''}` : '';
+  // итоги
+  let stats;
+  const multi = filled.filter(x=>x.pts.length>1);
+  if(!multi.length) stats = '<p class="hint" style="text-align:center">Для линии нужно хотя бы два замера</p>';
+  else if(filled.length===1){
+    const x = filled[0], first = x.pts[0], last = x.pts[x.pts.length-1], dAll = Math.round((last.v-first.v)*100)/100;
+    stats = `<div class="ch-stats"><div>Было<b>${fmtVal(first.v)} ${x.f.unit}</b></div><div>Стало<b>${fmtVal(last.v)} ${x.f.unit}</b></div><div>За всё время<b>${signedVal(dAll)} ${x.f.unit}</b></div></div>`;
+  } else {
+    stats = `<table class="ch-table"><thead><tr><th></th><th>Было</th><th>Стало</th><th>За всё время</th></tr></thead><tbody>${filled.map(x=>{
+      const first = x.pts[0], last = x.pts[x.pts.length-1], dAll = Math.round((last.v-first.v)*100)/100;
+      return `<tr><td><i class="cdot" style="background:${x.color}"></i>${x.f.label}</td><td>${fmtVal(first.v)}</td><td>${fmtVal(last.v)}</td><td>${x.pts.length>1 ? signedVal(dAll) + ' ' + x.f.unit : '—'}</td></tr>`;
+    }).join('')}</tbody></table>`;
+  }
+  const legend = events.length ? '<p class="hint" style="text-align:center;padding:4px 0 0">Ц — тренер изменил цели. Нажмите на значок, чтобы увидеть, что изменилось</p>' : '';
+  return head + modeBar + `<div class="ch-wrap">${chartSVG(filled, events, mode, selKey)}<div class="ch-cap">${cap}</div>${stats}${legend}</div>`;
 }
 function measureBodyHTML(readonly){ return measureView==='charts' ? measuresChartsHTML() : measuresTableHTML(readonly); }
 function measureToggleHTML(){
   return `<button class="chip${measureView==='table'?' on':''}" onclick="setMeasureView('table')">Таблица</button><button class="chip${measureView==='charts'?' on':''}" onclick="setMeasureView('charts')">Графики</button>`;
 }
 function setMeasureView(v){ if(v!=='table' && v!=='charts') return; measureView = v; try{ localStorage.setItem(MEASURE_VIEW_KEY, v); }catch(e){} renderMeasures(); renderCoachMeasuresIfOpen(); }
-function setMeasureMetric(k){ measureMetric = k; chartSel = null; renderMeasures(); renderCoachMeasuresIfOpen(); }
-function pickChartPoint(i){ chartSel = i; renderMeasures(); renderCoachMeasuresIfOpen(); }
+function renderChartsNow(){ renderMeasures(); renderCoachMeasuresIfOpen(); }
+function toggleMeasureMetric(k){ // несколько показателей на одном графике; последний выключить нельзя
+  const i = measureMetrics.indexOf(k);
+  if(i>-1){ if(measureMetrics.length>1) measureMetrics.splice(i, 1); } else measureMetrics.push(k);
+  measureMetrics.sort((a, b)=> MEASURE_FIELDS.findIndex(f=>f.k===a) - MEASURE_FIELDS.findIndex(f=>f.k===b));
+  chartSelKey = null; saveChartSel(); renderChartsNow();
+}
+function setMeasureMetric(k){ measureMetrics = [k]; chartSelKey = null; saveChartSel(); renderChartsNow(); }
+function setChartMode(m){ chartMode = (m==='abs' || m==='pct') ? m : 'auto'; saveChartSel(); renderChartsNow(); }
+function pickChartDate(d){ chartSelKey = 'd:' + d; renderChartsNow(); }
+function pickChartGoal(d){ chartSelKey = 'g:' + d; renderChartsNow(); }
 
 // --- клиент: экран «Замеры» ---
 function renderMeasures(){
@@ -1084,7 +1189,7 @@ function saveMeasure(){
     keep.push(rec); keep.sort((a,b)=> a.date<b.date ? -1 : 1);
     MEASURES.length = 0; keep.forEach(m=>MEASURES.push(m));
     adoptAnchor();
-    editingMeasure = null; chartSel = null;
+    editingMeasure = null; chartSelKey = null;
     persist(); renderMeasures(); go('screen-measures');
   };
   if(clash) showConfirm('За эту дату замеры уже есть. Заменить их новыми?', commit); else commit();
@@ -1094,7 +1199,7 @@ function deleteMeasure(){
   const d = editingMeasure;
   showConfirm('Удалить замеры за ' + dateText(d) + '?', ()=>{
     const keep = MEASURES.filter(m=>m.date!==d); MEASURES.length = 0; keep.forEach(m=>MEASURES.push(m));
-    editingMeasure = null; chartSel = null;
+    editingMeasure = null; chartSelKey = null;
     persist(); renderMeasures(); go('screen-measures');
   }, 'Удалить');
 }
@@ -1126,7 +1231,7 @@ function renderCoachMeasures(){
   renderCoachPush();
 }
 function renderCoachMeasuresIfOpen(){ const s = document.getElementById('c-screen-measures'); if(s && s.classList.contains('active')) renderCoachMeasures(); }
-function openCoachMeasures(){ chartSel = null; renderCoachMeasures(); cGo('c-screen-measures'); }
+function openCoachMeasures(){ chartSelKey = null; renderCoachMeasures(); cGo('c-screen-measures'); }
 
 // --- напоминание в календарь телефона (.ics): уведомление накануне в 20:00 и утром ---
 function icsSignature(){ return [MEASURE_SCHEDULE.every, MEASURE_SCHEDULE.anchor].join('|'); }
@@ -1245,19 +1350,21 @@ async function testPushLocal(){
   }catch(e){ pushSay('Не удалось показать: ' + (e && e.message || 'ошибка')); }
 }
 function renderPushCard(){
-  const el = document.getElementById('push-card'); if(!el) return;
+  const el = document.getElementById('push-card'), eg = document.getElementById('push-card-goals');
+  if(!el && !eg) return;
   refreshPushUi().then(()=>{
     const st = pushUi.state;
-    if(st==='off' || !measureInfo().on){ el.innerHTML = ''; return; }
+    if(st==='off'){ if(el) el.innerHTML = ''; if(eg) eg.innerHTML = ''; return; }
     const btn = (label, fn, primary) => `<button class="modal-btn${primary?' primary':''}" style="width:100%;padding:11px;margin-top:6px;" onclick="${fn}">${label}</button>`;
-    const body = {
+    const common = {
       ios: 'На iPhone уведомления работают только у приложения, добавленного на главный экран: Safari → «Поделиться» → «На экран Домой», затем откройте его оттуда.',
-      unsupported: 'Этот браузер не поддерживает уведомления. Воспользуйтесь напоминанием в календаре телефона.',
+      unsupported: 'Этот браузер не поддерживает уведомления. Новые цели видны по синей точке внутри приложения, а для замеров можно добавить напоминание в календарь телефона.',
       denied: 'Уведомления запрещены для этого сайта. Разрешите их в настройках браузера и обновите страницу.',
-      ask: 'Включите уведомления, чтобы накануне замеров в 20:00 приходило напоминание, даже когда приложение закрыто.' + btn('🔔 Включить уведомления', 'enablePush()', true),
-      on: '🔔 Уведомления включены на этом устройстве: напоминание придёт накануне замеров в 20:00.' + btn('Тестовое уведомление с сервера', 'testPushServer()') + btn('Проверить показ на устройстве', 'testPushLocal()') + btn('Отключить', 'disablePush()'),
-    }[st] || '';
-    el.innerHTML = `<div style="padding:10px 16px 0;"><div class="m-banner" style="margin:0;font-size:12.5px;">${body}<p id="push-msg" class="hint" style="padding:6px 0 0;margin:0;">${escHtml(pushUi.msg || '')}</p></div></div>`;
+    };
+    const wrap = (body, id) => `<div style="padding:10px 16px 0;"><div class="m-banner" style="margin:0;font-size:12.5px;">${body}<p ${id ? 'id="push-msg" ' : ''}class="hint" style="padding:6px 0 0;margin:0;">${escHtml(pushUi.msg || '')}</p></div></div>`;
+    const ask = 'Включите уведомления: придёт сообщение, когда тренер изменит цели, и напоминание накануне замеров в 20:00, даже когда приложение закрыто.' + btn('🔔 Включить уведомления', 'enablePush()', true);
+    if(el) el.innerHTML = wrap(common[st] || (st==='ask' ? ask : '🔔 Уведомления включены на этом устройстве: о новых целях и накануне замеров в 20:00.' + btn('Тестовое уведомление с сервера', 'testPushServer()') + btn('Проверить показ на устройстве', 'testPushLocal()') + btn('Отключить', 'disablePush()')), true);
+    if(eg) eg.innerHTML = st==='on' ? '' : wrap(common[st] || ask, false); // на экране целей — только приглашение включить; когда уже включено, лишнего не показываем
   });
 }
 // тренер: есть ли у клиента подписка, и тестовая отправка
@@ -1276,15 +1383,23 @@ async function coachTestPush(){
   try{ say(pushResultText(await window.BACKEND.callFunction('send-reminders', { test: selectedClientId }))); }
   catch(e){ say('Сервер уведомлений не отвечает: ' + (e && e.message || 'ошибка')); }
 }
+// тренер изменил цели: клиенту уходит push (через серверную функцию; клиент должен был включить уведомления)
+function notifyGoalsPush(){
+  if(!pushAvailable() || !selectedClientId) return;
+  const base = goalsSeen || {};
+  const parts = goalDelta(GOAL, base.GOAL || GOAL);
+  const tp = goalDelta(TOLERANCE, base.TOLERANCE || TOLERANCE); if(tp.length) parts.push('допуск: ' + tp.join(', '));
+  window.BACKEND.callFunction('send-reminders', { goals: selectedClientId, summary: parts.join(' · ').slice(0, 160) })
+    .then(r=>{ if(r && r.sent>0) showToast('Клиенту отправлено push-уведомление о новых целях'); })
+    .catch(e=>console.warn('goals push failed', e && e.message));
+}
 // переход по нажатию на уведомление
+function gotoHash(h){ if(MY_ROLE==='coach') return false; if(h==='#measures'){ go('screen-measures'); return true; } if(h==='#goals'){ go('screen-goals'); return true; } return false; }
 function handleDeepLink(){
-  if(location.hash==='#measures' && MY_ROLE!=='coach'){
-    go('screen-measures');
-    try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){}
-  }
+  if(gotoHash(location.hash)){ try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){} }
 }
 if('serviceWorker' in navigator){
-  navigator.serviceWorker.addEventListener('message', e=>{ if(e.data && e.data.type==='goto' && e.data.hash==='#measures' && MY_ROLE!=='coach') go('screen-measures'); });
+  navigator.serviceWorker.addEventListener('message', e=>{ if(e.data && e.data.type==='goto') gotoHash(e.data.hash); });
 }
 // пересчёт напоминаний, когда приложение просто лежит открытым (наступил вечер, сменился день)
 setInterval(()=>{ try{ renderDayMeasureBanner(); updateGoalsBadge(); if(document.getElementById('screen-measures').classList.contains('active')) renderMeasures(); }catch(e){} }, 60000);
@@ -1348,7 +1463,7 @@ function itemRowHTML(i, mealName, idx, readonly, tag){
   const unit = i.w!=null ? 'г' : 'шт';
   const qty = readonly
     ? `<span class="qty-static">${val}</span>`
-    : `<input type="number" class="inline-qty" value="${val}" oninput="onInlineQtyInput(this)">`;
+    : `<input type="number" class="inline-qty" value="${val}" onfocus="this.select()" oninput="onInlineQtyInput(this)">`;
   const del = readonly ? '' : `<button class="del-btn" onclick="deleteItem('${mealName}', ${idx})" title="Удалить из дневника" aria-label="Удалить">×</button>`;
   return `<tr data-meal="${mealName}" data-idx="${idx}">
       <td>${escHtml(i.p)}${tag ? `<span class="meal-tag">${escHtml(tag)}</span>` : ''}</td>
@@ -1636,11 +1751,11 @@ function renderCatFilter(targetId, filterVar, onSelect){
 function setCatalogFilter(k){ catalogFilter = k; renderCatalog(); }
 function renderCatalog(){
   renderCatFilter('cat-filter-catalog', catalogFilter, 'setCatalogFilter');
-  document.getElementById('catalog-list').innerHTML = catalogHTML(catalogFilter);
+  document.getElementById('catalog-list').innerHTML = '<p class="hint" style="padding-bottom:0">Нажмите на продукт, чтобы удалить его из своей базы</p>' + hiddenBaseBarHTML() + catalogHTML(catalogFilter, false, null, true);
 }
 const byName = (a, b) => String(a.name).localeCompare(String(b.name), 'ru', { sensitivity: 'base', numeric: true }); // списки продуктов — по алфавиту
 const fmtNum = v => String(Math.round((+v || 0) * 100) / 100); // в таблице — не больше 2 знаков после запятой, чтобы число не вылезало из колонки
-function catalogHTML(filter, editable, sourceArray){
+function catalogHTML(filter, editable, sourceArray, own){
   const src = sourceArray || PRODUCTS;
   const list = src.filter(p=> filter==='all' || p.cat.includes(filter));
   const groups = {protein:'Белки', fat:'Жиры', carb:'Углеводы'};
@@ -1658,13 +1773,13 @@ function catalogHTML(filter, editable, sourceArray){
         <tbody>`;
     items.forEach(p=>{
       if(p.pending){
-        html += `<tr><td colspan="6" style="color:var(--muted)">${p.name} <span class="chip on" style="padding:1px 6px;font-size:10px;margin-left:6px;">на проверке</span></td></tr>`;
+        html += `<tr${own ? ` onclick="openMyProduct(${p.id})" style="cursor:pointer;"` : ''}><td colspan="6" style="color:var(--muted)">${p.name} <span class="chip on" style="padding:1px 6px;font-size:10px;margin-left:6px;">на проверке</span></td></tr>`;
       } else if(p.rejected){
         const daysLeft = REJECTED_RETENTION_DAYS - (p.rejectedDaysAgo||0);
-        html += `<tr><td colspan="6" style="color:var(--muted)">${p.name} <span class="chip" style="padding:1px 6px;font-size:10px;margin-left:6px;color:var(--over);border-color:var(--over);">отклонено · исчезнет через ${daysLeft} дн.</span></td></tr>`;
+        html += `<tr${own ? ` onclick="openMyProduct(${p.id})" style="cursor:pointer;"` : ''}><td colspan="6" style="color:var(--muted)">${p.name} <span class="chip" style="padding:1px 6px;font-size:10px;margin-left:6px;color:var(--over);border-color:var(--over);">отклонено · исчезнет через ${daysLeft} дн.</span></td></tr>`;
       } else {
         const unit = p.unit==='piece' ? 'шт' : '100г';
-        const rowAttrs = editable ? ` onclick="openEditProduct(${p.id}, '${sourceArray===PRODUCT_TEMPLATE?'tpl':'cnp'}')" style="cursor:pointer;"` : '';
+        const rowAttrs = editable ? ` onclick="openEditProduct(${p.id}, '${sourceArray===PRODUCT_TEMPLATE?'tpl':'cnp'}')" style="cursor:pointer;"` : (own ? ` onclick="openMyProduct(${p.id})" style="cursor:pointer;"` : '');
         html += `<tr${rowAttrs}><td>${p.name}${editable?' <span class="muted" style="font-size:11px;">✎</span>':''}</td><td class="muted">${unit}</td><td>${fmtNum(p.kcal)}</td><td class="col-p">${fmtNum(p.protein)}</td><td class="col-f">${fmtNum(p.fat)}</td><td class="col-c">${fmtNum(p.carbs)}</td></tr>`;
       }
     });
@@ -1687,12 +1802,12 @@ function newProductFormHTML(p){
     <label class="np-label">Указывать значения</label>
     <div class="chiprow" style="padding:0 0 14px;" id="${p}-unit-chips"></div>
     <div style="display:flex; gap:10px;">
-      <div style="flex:1;"><label class="np-label">Ккал</label><input type="number" id="${p}-kcal" class="np-input" value="0"></div>
-      <div style="flex:1;"><label class="np-label">Белки, г</label><input type="number" id="${p}-protein" class="np-input" value="0"></div>
+      <div style="flex:1;"><label class="np-label">Ккал</label><input type="number" id="${p}-kcal" class="np-input" value="" placeholder="0" onfocus="this.select()"></div>
+      <div style="flex:1;"><label class="np-label">Белки, г</label><input type="number" id="${p}-protein" class="np-input" value="" placeholder="0" onfocus="this.select()"></div>
     </div>
     <div style="display:flex; gap:10px; margin-top:12px;">
-      <div style="flex:1;"><label class="np-label">Жиры, г</label><input type="number" id="${p}-fat" class="np-input" value="0" oninput="onNpFatInput()"></div>
-      <div style="flex:1;"><label class="np-label">Углеводы, г</label><input type="number" id="${p}-carbs" class="np-input" value="0"></div>
+      <div style="flex:1;"><label class="np-label">Жиры, г</label><input type="number" id="${p}-fat" class="np-input" value="" placeholder="0" onfocus="this.select()" oninput="onNpFatInput()"></div>
+      <div style="flex:1;"><label class="np-label">Углеводы, г</label><input type="number" id="${p}-carbs" class="np-input" value="" placeholder="0" onfocus="this.select()"></div>
     </div>
     <div id="${p}-fattype-block" style="display:none;">
       <label class="np-label">Тип жиров</label>
@@ -1752,10 +1867,10 @@ function openNewProduct(prefix){
   editingProductId = null;
   npUnit = '100g'; npCats = []; npFatType = null;
   $np('name').value = '';
-  $np('kcal').value = 0;
-  $np('protein').value = 0;
-  $np('fat').value = 0;
-  $np('carbs').value = 0;
+  $np('kcal').value = '';
+  $np('protein').value = '';
+  $np('fat').value = '';
+  $np('carbs').value = '';
   $np('error').textContent = '';
   $np('suggest').innerHTML = ''; $np('suggest').classList.remove('show');
   onNpFatInput();
@@ -1768,7 +1883,10 @@ function openNewProduct(prefix){
 }
 function openEditProduct(id, ctx){
   editTarget = ctx==='tpl' ? 'template' : 'trainee';
-  setDeleteVisible(editTarget==='template' && (!MY_ROLE || MY_ROLE==='coach')); // удалять из общей базы может только тренер
+  setDeleteVisible(editTarget!=='template' || (!MY_ROLE || MY_ROLE==='coach')); // из общей базы удаляет только тренер; из базы клиента — тренер
+  const dbtn = document.getElementById('cnp-delete-btn'), dhint = document.getElementById('cnp-delete-hint');
+  if(dbtn) dbtn.textContent = editTarget==='template' ? 'Удалить из общей базы' : 'Удалить из базы клиента';
+  if(dhint) dhint.textContent = editTarget==='template' ? 'У клиентов, у которых этот продукт уже есть, он останется' : 'Если продукт есть в общей базе, там он останется, а у клиента будет скрыт';
   const arr = editTarget==='template' ? PRODUCT_TEMPLATE : PRODUCTS;
   const p = arr.find(x=>x.id===id);
   if(!p) return;
@@ -1777,10 +1895,10 @@ function openEditProduct(id, ctx){
   npUnit = p.unit; npCats = p.cat.slice();
   npFatType = p.fat>0 ? (p.fatAnimal>0 ? 'animal' : 'veg') : null;
   $np('name').value = p.name;
-  $np('kcal').value = p.kcal;
-  $np('protein').value = p.protein;
-  $np('fat').value = p.fat;
-  $np('carbs').value = p.carbs;
+  $np('kcal').value = p.kcal || '';
+  $np('protein').value = p.protein || '';
+  $np('fat').value = p.fat || '';
+  $np('carbs').value = p.carbs || '';
   $np('error').textContent = '';
   $np('suggest').innerHTML = ''; $np('suggest').classList.remove('show');
   onNpFatInput();
@@ -1801,10 +1919,10 @@ function openNewTemplateProduct(){
   editingProductId = null;
   npUnit = '100g'; npCats = []; npFatType = null;
   $np('name').value = '';
-  $np('kcal').value = 0;
-  $np('protein').value = 0;
-  $np('fat').value = 0;
-  $np('carbs').value = 0;
+  $np('kcal').value = '';
+  $np('protein').value = '';
+  $np('fat').value = '';
+  $np('carbs').value = '';
   $np('error').textContent = '';
   $np('suggest').innerHTML = ''; $np('suggest').classList.remove('show');
   onNpFatInput();
@@ -2137,18 +2255,23 @@ function computeGoalsDiff(){
   });
   return (Object.keys(goal).length || Object.keys(tol).length) ? { goal, tol } : null;
 }
-let adminGoalsSeen = null; // администратор, смотрящий за клиента, «просмотрел» цели у себя, не трогая уведомление самого клиента
+const GOALS_SEEN_KEY = 'kbju_goals_seen_v2'; // какие цели этот человек на этом устройстве уже видел: {id клиента: подпись целей}
+function goalsSeenSig(){ try{ return (JSON.parse(localStorage.getItem(GOALS_SEEN_KEY) || '{}'))[MY_CLIENT_ID || 'local'] || null; }catch(e){ return null; } }
+function rememberGoalsSeen(){ try{ const m = JSON.parse(localStorage.getItem(GOALS_SEEN_KEY) || '{}'); m[MY_CLIENT_ID || 'local'] = goalsSigOf(GOAL, TOLERANCE); localStorage.setItem(GOALS_SEEN_KEY, JSON.stringify(m)); }catch(e){} }
+let adminGoalsSeen = null; // (оставлено для совместимости) администратор, смотрящий за клиента, гасит точку у себя, не трогая уведомление самого клиента
 function goalsPending(){ // есть ли у клиента непросмотренное изменение целей
   if(!goalsUnseen) return false;
   const cur = goalsSigOf(GOAL, TOLERANCE);
-  if(adminView && adminView.role==='client') return !(adminGoalsSeen && adminGoalsSeen.cid===MY_CLIENT_ID && adminGoalsSeen.sig===cur);
+  if(goalsSeenSig()===cur) return false; // эти самые цели уже просмотрены на этом устройстве: точка не возвращается после перезагрузки
+  if(adminView && adminView.role==='client') return true;
   if(goalsSeen && goalsSigOf(goalsSeen.GOAL, goalsSeen.TOLERANCE)===cur) return false; // эти самые цели клиент уже видел (устаревшая отметка не должна возвращать точку)
   return true;
 }
 function markGoalsSeen(){ // клиент открыл цели: запоминаем, что подсветить, и гасим уведомление
   if(!goalsUnseen) return false;
   goalsHighlight = computeGoalsDiff();
-  if(adminView && adminView.role==='client'){ adminGoalsSeen = { cid: MY_CLIENT_ID, sig: goalsSigOf(GOAL, TOLERANCE) }; updateGoalsBadge(); return true; } // администратор смотрит за клиента: у себя точку гасим, а уведомление самого клиента не трогаем
+  rememberGoalsSeen();
+  if(adminView && adminView.role==='client'){ updateGoalsBadge(); return true; } // администратор смотрит за клиента: у себя точку гасим (запоминается на устройстве), а уведомление самого клиента в облаке не трогаем
   goalsUnseen = false;
   goalsSeen = { GOAL: {...GOAL}, TOLERANCE: {...TOLERANCE} };
   persist(); updateGoalsBadge();
@@ -2170,7 +2293,7 @@ function updateGoalsBadge(){ // синяя точка на «Цели» и на 
   }catch(e){}
 }
 function persist(){
-  const snapshot = { DAYS: daysForSave(), PRODUCTS, GOAL, TOLERANCE, GOAL_HISTORY, nextProductId, goalsUnseen, goalsSeen, MEASURES, measureSchedule: MEASURE_SCHEDULE };
+  const snapshot = { DAYS: daysForSave(), PRODUCTS, GOAL, TOLERANCE, GOAL_HISTORY, nextProductId, goalsUnseen, goalsSeen, MEASURES, measureSchedule: MEASURE_SCHEDULE, hiddenBase: HIDDEN_BASE };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
   } catch(e){ /* приватный режим или заполнено хранилище — не критично */ }
@@ -2207,6 +2330,7 @@ function applyRemoteState(s){
   goalsUnseen = !!s.goalsUnseen;
   goalsSeen = s.goalsSeen || null;
   replaceMeasures(s.MEASURES); applySchedule(s.measureSchedule);
+  HIDDEN_BASE.length = 0; (Array.isArray(s.hiddenBase) ? s.hiddenBase : []).forEach(x=>{ if(typeof x==='number') HIDDEN_BASE.push(x); });
 }
 function rerenderAll(){
   renderDay(); renderWeek(); renderCatalog();
@@ -2224,7 +2348,7 @@ function freshClientState(){ // стартовые данные нового к�
   return { DAYS: {}, PRODUCTS: cloneTemplate(), GOAL: {...DEFAULT_GOAL}, TOLERANCE: {...DEFAULT_TOLERANCE}, GOAL_HISTORY: freshGoalHistory(),
     nextProductId: Math.max(0, ...PRODUCT_TEMPLATE.map(p=>p.id)) + 1, goalsUnseen: false,
     goalsSeen: { GOAL: {...DEFAULT_GOAL}, TOLERANCE: {...DEFAULT_TOLERANCE} },
-    MEASURES: [], measureSchedule: { every: 0, anchor: null, since: null } };
+    MEASURES: [], measureSchedule: { every: 0, anchor: null, since: null }, hiddenBase: [] };
 }
 function subscribeSlot(slot){
   if(!DB) return;
@@ -2516,6 +2640,7 @@ function loadPersisted(){
     goalsUnseen = !!saved.goalsUnseen;
     goalsSeen = saved.goalsSeen || null;
     replaceMeasures(saved.MEASURES); applySchedule(saved.measureSchedule);
+    HIDDEN_BASE.length = 0; (Array.isArray(saved.hiddenBase) ? saved.hiddenBase : []).forEach(x=>{ if(typeof x==='number') HIDDEN_BASE.push(x); });
   } catch(e){ /* повреждённые данные — просто продолжаем с демо-набором */ }
 }
 function resetDemoData(){
@@ -2863,6 +2988,7 @@ function saveCoachGoals(){
   updateGoalsBadge();
   cGo('c-screen-card');
   if(goalsChanged || tolChanged) showToast(selectedTrainee + ' получит уведомление об изменении целей');
+  if((goalsChanged || tolChanged) && goalsSeen && goalsSigOf(goalsSeen.GOAL, goalsSeen.TOLERANCE)!==goalsSigOf(GOAL, TOLERANCE)) notifyGoalsPush(); // чистый возврат к прежним значениям уведомления не требует
 }
 // ---------- цели (клиент, просмотр) ----------
 function goalDelta(cur, prev){ // что изменилось относительно предыдущих целей
@@ -2932,6 +3058,52 @@ function cancelCoachProductForm(){ // «Отмена» возвращает ту
   if(fromBase){ renderTemplateScreen(); cGo('c-screen-template'); }
   else { renderCoachProducts(); cGo('c-screen-products'); }
 }
+// ---------- удаление продукта из персональной базы ----------
+function sharedBaseTwin(p){ // тот же продукт в общей базе (по связи или по названию)
+  if(p.pending || p.rejected) return null;
+  return PRODUCT_TEMPLATE.find(b=>(p.baseId!=null && b.baseId===p.baseId) || dupKey(b.name)===dupKey(p.name)) || null;
+}
+function hiddenBaseItems(){ return PRODUCT_TEMPLATE.filter(b=>HIDDEN_BASE.includes(b.baseId)); }
+function hiddenBaseBarHTML(){
+  const n = hiddenBaseItems().length;
+  if(!n) return '';
+  return `<div class="list-pad" style="padding-bottom:0;"><button class="modal-btn" style="width:100%;padding:10px;" onclick="restoreHiddenBase()">Вернуть удалённые из общей базы (${n})</button></div>`;
+}
+function restoreHiddenBase(){
+  HIDDEN_BASE.length = 0;
+  mergeBaseIntoCatalog();
+  persist(); renderCatalog();
+  if(document.getElementById('c-screen-products').classList.contains('active')){ renderCoachProducts(); updateCoachProductsBadge(); }
+  showToast('Продукты из общей базы возвращены');
+}
+function openMyProduct(id){ // клиент нажал на продукт в своей базе
+  const p = PRODUCTS.find(x=>x.id===id); if(!p) return;
+  const info = p.pending ? 'Ждёт проверки тренером' : p.rejected ? 'Отклонён тренером' : `${fmtNum(p.kcal)} ккал · Б ${fmtNum(p.protein)} · Ж ${fmtNum(p.fat)} · У ${fmtNum(p.carbs)} ${p.unit==='piece' ? 'на 1 шт' : 'на 100 г'}`;
+  const label = p.pending ? 'Отозвать предложение' : p.rejected ? 'Убрать из списка' : 'Удалить из моей базы';
+  showModalHtml(`<p style="margin:0 0 4px;font-weight:600;">${escHtml(p.name)}</p><p style="font-size:12.5px;color:var(--text2);margin:0;">${escHtml(info)}</p>`,
+    `<button class="modal-btn" onclick="hideModal()">Закрыть</button><button class="modal-btn" style="color:var(--over);border-color:var(--over);" onclick="askDeleteProduct(${p.id}, false)">${label}</button>`);
+}
+function deleteFromForm(){
+  if(editTarget==='template') deleteTemplateProduct();
+  else if(editingProductId!=null) askDeleteProduct(editingProductId, true);
+}
+function askDeleteProduct(id, byCoach){
+  const p = PRODUCTS.find(x=>x.id===id); if(!p){ hideModal(); return; }
+  const twin = sharedBaseTwin(p);
+  const whose = byCoach ? 'базы клиента' : 'вашей базы';
+  let text;
+  if(p.pending) text = `Отозвать предложение «${p.name}»? Тренер его больше не увидит.`;
+  else if(twin) text = `«${p.name}» уже есть в общей базе. Из общей базы он не удалится, а из ${whose} будет скрыт, и новые продукты из общей базы его не вернут. Вернуть можно кнопкой «Вернуть удалённые из общей базы» в списке продуктов. Удалить?`;
+  else text = `Удалить «${p.name}» из ${whose}? Записи в дневнике останутся.`;
+  showConfirm(text, ()=>{
+    if(twin && !HIDDEN_BASE.includes(twin.baseId)) HIDDEN_BASE.push(twin.baseId);
+    const i = PRODUCTS.findIndex(x=>x.id===id); if(i>-1) PRODUCTS.splice(i, 1);
+    editingProductId = null;
+    persist(); renderCatalog();
+    if(byCoach){ renderCoachProducts(); updateCoachProductsBadge(); cGo('c-screen-products'); }
+    showToast('Продукт удалён' + (byCoach ? ' из базы клиента' : ' из вашей базы'));
+  }, 'Удалить');
+}
 function deleteTemplateProduct(){
   if(MY_ROLE && MY_ROLE!=='coach') return; // только тренер
   if(editTarget!=='template' || editingProductId==null) return;
@@ -2966,7 +3138,7 @@ function renderCoachProducts(){
     `<span class="chip ${cProdTab==='pending'?'on':''}" onclick="setCProdTab('pending')">На модерации${pending.length?' · '+pending.length:''}</span>
      <span class="chip ${cProdTab==='all'?'on':''}" onclick="setCProdTab('all')">Все продукты</span>`;
   if(cProdTab==='all'){
-    document.getElementById('c-products-list').innerHTML = catalogHTML('all', true);
+    document.getElementById('c-products-list').innerHTML = hiddenBaseBarHTML() + catalogHTML('all', true);
     return;
   }
   if(!pending.length){
