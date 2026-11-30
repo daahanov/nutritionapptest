@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>КБЖУ: поиск сохранённых замеров на этом устройстве</title>
+<style>
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; padding: 16px; max-width: 640px; margin-inline: auto; color: #222; }
+  h1 { font-size: 19px; margin: 0 0 6px; }
+  .note { background: #fff7e0; border: 1px solid #f0d78a; border-radius: 8px; padding: 10px 12px; margin: 12px 0; font-size: 13.5px; }
+  .ok { background: #e8f7ec; border-color: #9ad6ac; }
+  .bad { background: #fdecec; border-color: #eaa; }
+  button { font: inherit; padding: 11px 14px; border-radius: 8px; border: 1px solid #999; background: #fff; cursor: pointer; width: 100%; margin: 6px 0; }
+  button.primary { background: #16a34a; color: #fff; border-color: #16a34a; font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; margin: 8px 0; }
+  th, td { border-bottom: 1px solid #ddd; padding: 4px 3px; text-align: center; }
+  th:first-child, td:first-child { text-align: left; }
+  .scroll { max-height: 320px; overflow: auto; border: 1px solid #ddd; border-radius: 6px; }
+  code { background: #eee; padding: 1px 4px; border-radius: 4px; }
+  small { color: #666; }
+</style>
+</head>
+<body>
+<h1>Поиск сохранённых замеров на этом устройстве</h1>
+<p>Приложение хранит копию ваших данных в памяти браузера. Если замеры пропали в облаке, они могли остаться здесь.</p>
+<div class="note"><b>Эта страница ничего не меняет и никуда не отправляет.</b> Она только читает память этого браузера. Откройте её <b>в том же браузере и на том же устройстве, где вы вводили замеры</b>, и по тому же адресу сайта, что и приложение. Приложение до этого лучше не открывать: при открытии оно может обновить копию.</div>
+<div id="out">Ищу…</div>
+<script>
+(function () {
+  var out = document.getElementById('out');
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function fmt(v) { return v == null ? '—' : String(v).replace('.', ','); }
+  function dl(name, text) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  }
+  var keys = [], found = [];
+  try { for (var i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i)); } catch (e) { out.innerHTML = '<div class="note bad">Браузер не даёт прочитать память сайта: ' + esc(e) + '</div>'; return; }
+  keys.forEach(function (k) {
+    var raw = localStorage.getItem(k), j = null;
+    try { j = JSON.parse(raw); } catch (e) { return; }
+    if (j && Array.isArray(j.MEASURES)) found.push({ key: k, measures: j.MEASURES, days: j.DAYS ? Object.keys(j.DAYS).length : 0, products: Array.isArray(j.PRODUCTS) ? j.PRODUCTS.length : 0 });
+  });
+  var html = '<p><small>Адрес: ' + esc(location.origin) + '<br>Ключей в памяти сайта: ' + keys.length + '</small></p>';
+  if (!found.length) {
+    html += '<div class="note bad"><b>Замеров здесь не найдено.</b> В памяти этого браузера нет копии данных с замерами. Попробуйте открыть эту страницу на другом устройстве или в другом браузере, где вы вводили замеры, и проверьте, не лежит ли у вас файл резервной копии <code>kbju-backup-….json</code>.</div>';
+  }
+  found.forEach(function (f, n) {
+    var m = f.measures.filter(function (x) { return x && x.date; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    html += '<div class="note ' + (m.length ? 'ok' : 'bad') + '"><b>Копия «' + esc(f.key) + '»:</b> замеров ' + m.length +
+      (m.length ? ' (с ' + esc(m[0].date) + ' по ' + esc(m[m.length - 1].date) + ')' : '') + ', дней дневника ' + f.days + ', продуктов ' + f.products + '.</div>';
+    if (m.length) {
+      html += '<button class="primary" data-n="' + n + '">Скачать замеры в файл</button>' +
+        '<div class="scroll"><table><thead><tr><th>Дата</th><th>Вес</th><th>Шея</th><th>Грудь</th><th>Талия 1</th><th>Талия 2</th><th>Бёдра</th></tr></thead><tbody>' +
+        m.slice().reverse().map(function (x) { return '<tr><td>' + esc(x.date) + '</td><td>' + fmt(x.weight) + '</td><td>' + fmt(x.neck) + '</td><td>' + fmt(x.chest) + '</td><td>' + fmt(x.waist1) + '</td><td>' + fmt(x.waist2) + '</td><td>' + fmt(x.hips) + '</td></tr>'; }).join('') +
+        '</tbody></table></div>';
+    }
+  });
+  if (found.some(function (f) { return f.measures.length; })) {
+    html += '<div class="note"><b>Что дальше.</b> Скачайте файл и загрузите его в приложении: «Замеры» → внизу «Загрузить замеры из файла». Приложение покажет, сколько замеров в файле и сколько из них новые, и добавит недостающие. Ничего существующего оно не перезапишет.</div>';
+  }
+  out.innerHTML = html;
+  Array.prototype.forEach.call(out.querySelectorAll('button[data-n]'), function (b) {
+    b.onclick = function () {
+      var f = found[+b.getAttribute('data-n')];
+      dl('kbju-zamery-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app: 'kbju-measures', format: 1, exportedAt: new Date().toISOString(), source: 'localStorage:' + f.key, measures: f.measures }));
+    };
+  });
+})();
+</script>
+</body>
+</html>
