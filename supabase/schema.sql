@@ -173,3 +173,59 @@ begin
     alter publication supabase_realtime add table public.docs;
   end if;
 end $$;
+
+
+-- ---------- 10. История версий и защита документов клиентов ----------
+-- Перед изменением документа клиента база при необходимости сохраняет его прежнюю версию:
+--   раз в сутки, а также всегда, когда замеров стало меньше или документ заметно уменьшился.
+-- Версии хранятся 90 дней. Смотреть их могут только тренер и администратор (см. инструкцию по запуску).
+create table if not exists public.docs_history (
+  id       bigserial primary key,
+  path     text not null,
+  data     jsonb not null,
+  saved_at timestamptz not null default now(),
+  reason   text
+);
+create index if not exists docs_history_path_idx on public.docs_history (path, saved_at desc);
+alter table public.docs_history enable row level security;
+drop policy if exists docs_history_staff_select on public.docs_history;
+create policy docs_history_staff_select on public.docs_history for select to authenticated using (public.is_staff());
+revoke all on public.docs_history from anon;
+grant select on public.docs_history to authenticated;
+
+create or replace function public.docs_protect() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  old_m int := 0; new_m int := 0; allow boolean := false; why text := null; last_saved timestamptz;
+begin
+  if tg_op <> 'UPDATE' or old.col not in ('clients', 'shared') then return new; end if;
+
+  if old.col = 'clients' then
+    allow := coalesce(new.data ->> '_allowShrink', '') = 'true';        -- осознанное восстановление из резервной копии
+    -- поля, которых нет в новой записи (её сделала более старая версия приложения), сохраняем из прежней
+    new.data := old.data || (new.data - '_allowShrink');
+    if jsonb_typeof(old.data -> 'MEASURES') = 'array' then old_m := jsonb_array_length(old.data -> 'MEASURES'); end if;
+    if jsonb_typeof(new.data -> 'MEASURES') = 'array' then new_m := jsonb_array_length(new.data -> 'MEASURES'); end if;
+    -- замеров не может внезапно стать меньше (пользователь удаляет их по одному)
+    if new_m < old_m - 1 and not allow then
+      raise exception 'Запись отклонена: замеров стало меньше (% вместо %). Защита от потери данных: обновите страницу и повторите.', new_m, old_m;
+    end if;
+  end if;
+
+  if old.data is distinct from new.data then
+    select max(saved_at) into last_saved from public.docs_history where path = old.path;
+    if old_m > new_m then why := 'замеров стало меньше';
+    elsif length(old.data::text) > 2000 and length(new.data::text) < 0.7 * length(old.data::text) then why := 'документ заметно уменьшился';
+    elsif last_saved is null or last_saved < now() - interval '24 hours' then why := 'суточная копия';
+    end if;
+    if why is not null then
+      insert into public.docs_history (path, data, reason) values (old.path, old.data, why);
+      delete from public.docs_history where path = old.path and saved_at < now() - interval '90 days';
+    end if;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists docs_protect_trg on public.docs;
+create trigger docs_protect_trg before update on public.docs
+  for each row execute function public.docs_protect();

@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Проверка значков КБЖУ</title>
+<style>body{font:15px system-ui,sans-serif;margin:16px;max-width:560px}h1{font-size:18px}.row{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end;margin:12px 0}
+figure{margin:0;text-align:center;font-size:12px;color:#555}img{display:block;background:#ddd;margin:0 auto 4px}code{background:#eee;padding:1px 4px;border-radius:4px}</style></head><body>
+<h1>Какие значки сейчас лежат на сайте</h1>
+<p>Если ниже яблоко с гантелью на тёмном фоне, новые файлы выложены правильно. Если видна буква «К» на зелёном, на сайт попали старые файлы или страница взята из кэша: обновите её (Ctrl+F5) и загрузите папку <code>icons</code> заново.</p>
+<div class="row">
+<figure><img src="icons/icon-192-v2.png" width="96" height="96" alt=""><span>icon-192-v2</span></figure>
+<figure><img src="icons/icon-maskable-512-v2.png" width="96" height="96" alt=""><span>maskable</span></figure>
+<figure><img src="icons/apple-touch-icon-v2.png" width="90" height="90" alt=""><span>apple-touch</span></figure>
+<figure><img src="icons/favicon-32-v2.png" width="32" height="32" alt=""><span>favicon</span></figure>
+</div>
+<p>Манифест приложения (должны быть имена с <code>-v2</code>):</p>
+<pre id="m" style="white-space:pre-wrap;background:#f3f3f3;padding:8px;border-radius:6px;font-size:12px">загрузка…</pre>
+<script>fetch('manifest.webmanifest?v=2',{cache:'no-store'}).then(r=>r.text()).then(t=>{document.getElementById('m').textContent=t}).catch(e=>{document.getElementById('m').textContent='не удалось прочитать: '+e})</script>
+</body></html>

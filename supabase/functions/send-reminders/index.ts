@@ -3,7 +3,8 @@
 // Вызывается двумя способами:
 //   1) по расписанию (pg_cron, раз в 15 минут) с секретом в заголовке x-cron-secret:
 //      накануне замеров, в 20:00 по времени устройства клиента, отправляет напоминание;
-//   2) из приложения (тренер или клиент) с телом {"test": "<id клиента>"}: тестовое уведомление.
+//   2) из приложения с телом {"test": "<id клиента>"}: тестовое уведомление (тренер или сам клиент);
+//   3) из приложения тренера с телом {"goals": "<id клиента>", "summary": "…"}: уведомление «Тренер изменил цели».
 //
 // Секреты (Edge Functions → Secrets): VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT, CRON_SECRET.
 // SUPABASE_URL и SUPABASE_SERVICE_ROLE_KEY платформа подставляет сама.
@@ -55,6 +56,15 @@ const REMINDER = {
   tag: 'kbju-measure',
   url: './#measures',
 };
+export function goalsPayload(summary) {
+  const text = String(summary || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  return {
+    title: 'Тренер изменил цели',
+    body: (text ? text + '. ' : '') + 'Откройте «Цели», чтобы посмотреть.',
+    tag: 'kbju-goals',
+    url: './#goals',
+  };
+}
 const TEST = {
   title: 'КБЖУ: тестовое уведомление',
   body: 'Если вы это видите, уведомления работают.',
@@ -116,6 +126,16 @@ export async function handle(req, deps) {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(clientId)) return json({ error: 'некорректный идентификатор клиента' }, 400);
     if (caller && !(await mayTest(admin, caller, clientId))) return json({ error: 'нет прав отправлять уведомление этому клиенту' }, 403);
     return json({ mode: 'test', ...(await sendToClient(admin, webpush, clientId, TEST)) });
+  }
+
+  // ---------- уведомление о новых целях: только из приложения, только сотрудник ----------
+  if (body && body.goals) {
+    const clientId = String(body.goals);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(clientId)) return json({ error: 'некорректный идентификатор клиента' }, 400);
+    if (!caller) return json({ error: 'доступно только из приложения (тренер или администратор)' }, 403);
+    const st = await admin.from('staff').select('role').eq('uid', caller.id).maybeSingle();
+    if (!st.data) return json({ error: 'уведомления о целях отправляет только тренер' }, 403);
+    return json({ mode: 'goals', ...(await sendToClient(admin, webpush, clientId, goalsPayload(body.summary))) });
   }
 
   // ---------- рассылка по расписанию: только cron или сотрудник ----------

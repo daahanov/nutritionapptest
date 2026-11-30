@@ -83,8 +83,10 @@
           };
           var ch = sb.channel('doc-' + rid())
             .on('postgres_changes', { event: '*', schema: 'public', table: 'docs', filter: 'path=eq.' + path }, function (p) {
-              if (p.eventType === 'DELETE') emit(null, true);
-              else emit({ path: path, data: p.new && p.new.data, updated_at: p.new && p.new.updated_at }, false);
+              if (p.eventType === 'DELETE') { emit(null, true); return; }
+              // событие без данных (слишком большая запись или сбой) нельзя показывать как «пустой документ»: берём документ целиком
+              if (!p.new || p.new.data == null || (p.errors && p.errors.length)) { refresh(); return; }
+              emit({ path: path, data: p.new.data, updated_at: p.new.updated_at }, false);
             })
             .subscribe(function (status) {
               if (status === 'SUBSCRIBED') refresh();                       // после (пере)подключения — свежее состояние
@@ -214,7 +216,7 @@
     el.style.cssText = 'position:fixed;inset:0;z-index:300;background:var(--bg,#fff);display:none;align-items:center;justify-content:center;padding:24px;overflow:auto;';
     el.innerHTML =
       '<div style="max-width:320px;width:100%;">' +
-      '<img src="icons/icon-192.png" alt="" width="84" height="84" style="display:block;margin:0 auto 10px;border-radius:20px;">' +
+      '<img src="icons/icon-192-v2.png" alt="" width="84" height="84" style="display:block;margin:0 auto 10px;border-radius:20px;">' +
       '<p style="font-size:18px;font-weight:700;margin:0 0 4px;text-align:center;">КБЖУ</p>' +
       '<p id="au-sub" style="font-size:12px;color:var(--muted,#888);margin:0 0 16px;text-align:center;">Вход в приложение</p>' +
       '<div id="au-name-wrap" style="display:none;"><label class="np-label" style="margin-top:0;">Ваше имя</label><input id="au-name" class="np-input" autocomplete="name" placeholder="Как к вам обращаться"></div>' +

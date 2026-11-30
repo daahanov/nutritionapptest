@@ -4,13 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>КБЖУ</title>
-<link rel="manifest" href="manifest.webmanifest">
+<link rel="manifest" href="manifest.webmanifest?v=2">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="КБЖУ">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
-<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon-v2.png">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32-v2.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192-v2.png">
 <meta name="theme-color" content="#262020">
 <style>
   :root {
@@ -310,6 +310,7 @@
     <div id="push-card"></div>
     <div class="viewtoggle" id="measure-viewtoggle"></div>
     <div id="measure-body"></div>
+    <div id="measure-import" style="padding:6px 16px 24px;"><button class="modal-btn" style="width:100%;padding:10px;" onclick="pickMeasuresFile()">Загрузить замеры из файла (восстановление)</button></div>
   </div>
 
   <div class="screen" id="screen-measure-form">
@@ -473,6 +474,7 @@
     <div id="c-push-status"></div>
     <div class="viewtoggle" id="c-measure-viewtoggle"></div>
     <div id="c-measure-body"></div>
+    <div id="c-measure-import" style="padding:6px 16px 24px;"><button class="modal-btn" style="width:100%;padding:10px;" onclick="pickMeasuresFile()">Загрузить замеры клиента из файла (восстановление)</button></div>
   </div>
 
   <!-- ===== ТРЕНЕР: неделя (полная таблица) ===== -->
@@ -816,7 +818,8 @@ const TOLERANCE = { kcal: 100, protein: 10, fat: 8, carbs: 15 };
 const DEFAULT_TOLERANCE = { ...TOLERANCE };
 freshGoalHistory().forEach(h=>GOAL_HISTORY.push(h));
 function goalsSigOf(g, t){ g = g || {}; t = t || {}; return JSON.stringify([g.kcal, g.protein, g.fat, g.carbs, t.kcal, t.protein, t.fat, t.carbs]); }
-function normalizeGoalHistory(){ // у записей из прежних версий нет даты вступления в силу и допусков
+function normalizeGoalHistory(){ try{ normalizeGoalHistoryRaw(); }catch(e){ console.error('goal history', e); } }
+function normalizeGoalHistoryRaw(){ // у записей из прежних версий нет даты вступления в силу и допусков
   const H = GOAL_HISTORY, n = H.length;
   if(!n){ freshGoalHistory().forEach(h=>H.push(h)); return; }
   H.forEach((h, i)=>{
@@ -1187,6 +1190,7 @@ function saveMeasure(){
   const commit = ()=>{
     const keep = MEASURES.filter(m=>m.date!==editingMeasure && m.date!==date);
     keep.push(rec); keep.sort((a,b)=> a.date<b.date ? -1 : 1);
+    if(keep.length < MEASURES.length) measureDeletes += MEASURES.length - keep.length; // замена замеров на ту же дату
     MEASURES.length = 0; keep.forEach(m=>MEASURES.push(m));
     adoptAnchor();
     editingMeasure = null; chartSelKey = null;
@@ -1198,10 +1202,64 @@ function deleteMeasure(){
   if(editingMeasure==null) return;
   const d = editingMeasure;
   showConfirm('Удалить замеры за ' + dateText(d) + '?', ()=>{
-    const keep = MEASURES.filter(m=>m.date!==d); MEASURES.length = 0; keep.forEach(m=>MEASURES.push(m));
+    const keep = MEASURES.filter(m=>m.date!==d); measureDeletes += MEASURES.length - keep.length; MEASURES.length = 0; keep.forEach(m=>MEASURES.push(m));
     editingMeasure = null; chartSelKey = null;
     persist(); renderMeasures(); go('screen-measures');
   }, 'Удалить');
+}
+
+// --- восстановление замеров из файла (страница recover.html, резервная копия или сохранённое состояние) ---
+function cleanMeasureList(list){
+  const byDate = {};
+  (Array.isArray(list) ? list : []).forEach(m=>{
+    if(!m || !ISO_RE.test(m.date || '') || m.date < '2000-01-01') return;
+    const rec = { date: m.date }; let any = false;
+    MEASURE_FIELDS.forEach(f=>{ const v = Number(String(m[f.k]).replace(',', '.')); if(m[f.k]!=null && m[f.k]!=='' && isFinite(v) && v>=f.min && v<=f.max){ rec[f.k] = v; any = true; } }); // десятичная запятая тоже понятна
+    if(any) byDate[m.date] = { ...(byDate[m.date] || {}), ...rec };
+  });
+  return Object.values(byDate).sort((a, b)=> a.date < b.date ? -1 : 1);
+}
+function extractMeasures(text){
+  let j; try{ j = JSON.parse(text); }catch(e){ throw new Error('файл не читается: это не файл КБЖУ'); }
+  let list = null;
+  if(j && j.app==='kbju-measures' && Array.isArray(j.measures)) list = j.measures;              // файл со страницы recover.html
+  else if(j && j.app==='kbju' && Array.isArray(j.docs)){                                         // полная резервная копия
+    const id = (MY_ROLE==='coach' || adminView) ? (viewSlot || (typeof selectedClientId!=='undefined' ? selectedClientId : null)) : MY_CLIENT_ID;
+    const clients = j.docs.filter(x=>String(x.path).startsWith('clients/'));
+    const hit = clients.find(x=>x.path==='clients/'+id) || (clients.length===1 ? clients[0] : null);
+    if(hit && hit.data) list = hit.data.MEASURES;
+  } else if(j && Array.isArray(j.MEASURES)) list = j.MEASURES;                                   // сохранённое состояние приложения
+  if(!list) throw new Error('в файле нет замеров этого клиента');
+  return cleanMeasureList(list);
+}
+function pickMeasuresFile(){
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json,text/plain';
+  inp.onchange = ()=>{ const f = inp.files && inp.files[0]; if(f) f.text().then(importMeasuresFromText).catch(e=>showToast('Не удалось прочитать файл: ' + (e && e.message || e))); };
+  inp.click();
+}
+function importMeasuresFromText(text){
+  let list; try{ list = extractMeasures(text); }catch(e){ showToast(e.message); return; }
+  if(!list.length){ showToast('В файле нет подходящих замеров'); return; }
+  const have = new Set(MEASURES.map(m=>m.date));
+  const fresh = list.filter(m=>!have.has(m.date)).length;
+  const who = (MY_ROLE==='coach' || adminView) ? ' этого клиента' : '';
+  showConfirm(`В файле замеров: ${list.length} (с ${dateText(list[0].date)} по ${dateText(list[list.length-1].date)}). Новых${who}: ${fresh}. Уже существующие замеры не изменятся, к ним только добавятся недостающие значения. Добавить?`, ()=>{
+    const res = mergeMeasuresIn(list);
+    adoptAnchor(); chartSelKey = null;
+    persist(); renderMeasures(); renderCoachMeasuresIfOpen();
+    showToast(`Добавлено замеров: ${res.added}` + (res.filled ? `, дополнено: ${res.filled}` : ''));
+  }, 'Добавить');
+}
+function mergeMeasuresIn(list){
+  let added = 0, filled = 0;
+  list.forEach(m=>{
+    const cur = MEASURES.find(x=>x.date===m.date);
+    if(!cur){ MEASURES.push({ ...m }); added++; return; }
+    let ch = false; MEASURE_FIELDS.forEach(f=>{ if(cur[f.k]==null && m[f.k]!=null){ cur[f.k] = m[f.k]; ch = true; } });
+    if(ch) filled++;
+  });
+  MEASURES.sort((a, b)=> a.date < b.date ? -1 : 1);
+  return { added, filled };
 }
 
 // --- тренер: частота замеров и просмотр ---
@@ -1345,7 +1403,7 @@ async function testPushServer(){
 async function testPushLocal(){
   try{
     const reg = await navigator.serviceWorker.ready;
-    await reg.showNotification('КБЖУ: проверка', { body: 'Так будет выглядеть напоминание о замерах.', tag: 'kbju-test', icon: 'icons/icon-192.png' });
+    await reg.showNotification('КБЖУ: проверка', { body: 'Так будет выглядеть напоминание о замерах.', tag: 'kbju-test', icon: 'icons/icon-192-v2.png' });
     pushSay('Показано на устройстве. Если вы его видите, показ работает; если сервер не присылает, ищите проблему в сервере.');
   }catch(e){ pushSay('Не удалось показать: ' + (e && e.message || 'ошибка')); }
 }
@@ -2292,6 +2350,7 @@ function updateGoalsBadge(){ // синяя точка на «Цели» и на 
     }
   }catch(e){}
 }
+let remoteMeasuresCount = 0, measureDeletes = 0; // сколько замеров в облаке и сколько пользователь удалил с последней синхронизации
 function persist(){
   const snapshot = { DAYS: daysForSave(), PRODUCTS, GOAL, TOLERANCE, GOAL_HISTORY, nextProductId, goalsUnseen, goalsSeen, MEASURES, measureSchedule: MEASURE_SCHEDULE, hiddenBase: HIDDEN_BASE };
   try {
@@ -2299,8 +2358,13 @@ function persist(){
   } catch(e){ /* приватный режим или заполнено хранилище — не критично */ }
   // в облако пишем только когда данные клиента уже получены — иначе можно затереть чужие свежие данные устаревшим кэшем
   if(DB && viewSlot && slotLoaded){
+    if(MEASURES.length + measureDeletes < remoteMeasuresCount){ // замеров меньше, чем в облаке, и это не удаление пользователем: чья-то устаревшая копия
+      console.error('write blocked: measurements would shrink', MEASURES.length, remoteMeasuresCount);
+      setSync('error', 'запись остановлена: в облаке замеров больше, чем в этом окне (защита от потери данных). Обновите страницу');
+      return;
+    }
     DB.doc('clients/'+viewSlot).set(snapshot)
-      .then(()=>setSync('ok'))
+      .then(()=>{ remoteMeasuresCount = MEASURES.length; measureDeletes = 0; setSync('ok'); })
       .catch(e=>{ console.error('db write failed', e.code, e.message); setSync('error', 'запись не прошла: '+(e.code||e.message||'ошибка')); });
   }
 }
@@ -2318,7 +2382,9 @@ const APP_URL = SELF_HOSTED ? location.href.split('#')[0].split('?')[0] : 'https
 const clone = o => JSON.parse(JSON.stringify(o)); // снимки облака заморожены: перед изменением всегда копируем
 let unsubSlot = null;
 function applyRemoteState(s){
-  s = clone(s); // данные из облака заморожены — работаем с копией
+  s = clone(s);
+  replaceMeasures(s.MEASURES); applySchedule(s.measureSchedule); // замеры применяем первыми: сбой ниже не должен их потерять
+  remoteMeasuresCount = MEASURES.length; measureDeletes = 0; // данные из облака заморожены — работаем с копией
   replaceDays(s.DAYS);
   if(Array.isArray(s.PRODUCTS)){ PRODUCTS.length = 0; s.PRODUCTS.forEach(p=>PRODUCTS.push(p)); }
   if(s.GOAL) Object.assign(GOAL, s.GOAL);
@@ -2357,6 +2423,11 @@ function subscribeSlot(slot){
   unsubSlot = DB.doc('clients/'+slot).onSnapshot(snap=>{
     if(snap.metadata.hasPendingWrites) return; // наша же запись — уже применена локально
     if(!snap.exists){
+      if(SELF_HOSTED){ // на своём сервере документ клиента создаёт тренер при приглашении; если его не видно — это сбой чтения, поверх писать нельзя
+        slotLoaded = false;
+        setSync('error', 'данные клиента не найдены или недоступны: запись остановлена. Обновите страницу');
+        return;
+      }
       // слот пуст — заводим чистую стартовую точку из шаблона, а не то, что случайно сейчас в памяти
       applyRemoteState(freshClientState());
       slotLoaded = true;           // до persist(): иначе защита от устаревшей записи не даст создать документ клиента
@@ -2365,7 +2436,13 @@ function subscribeSlot(slot){
       syncBaseIntoMyCatalog();
       return;
     }
-    applyRemoteState(snap.data());
+    const incoming = snap.data();
+    if(!incoming || typeof incoming!=='object' || !Object.keys(incoming).length){ // пустой или усечённый ответ — не применяем и не пишем
+      slotLoaded = false;
+      setSync('error', 'получен пустой документ клиента: запись остановлена. Обновите страницу');
+      return;
+    }
+    applyRemoteState(incoming);
     slotLoaded = true;
     rerenderAll();
     setSync('ok');
@@ -2822,6 +2899,7 @@ async function runRestore(){
   try{
     for(const d of docs){
       let data = d.data;
+      if(SELF_HOSTED && d.path.startsWith('clients/')) data = { ...data, _allowShrink: true }; // осознанное восстановление из копии
       if(mode==='move' && d.path.startsWith('clientsMeta/')){
         const cid = d.path.split('/')[1], code = await freshCode(), now = Date.now();
         data = { ...data, uid: null, status: 'invited', code, coachUid: MY_UID, pendingCode: null };

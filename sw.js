@@ -1,6 +1,6 @@
-// Сервис-воркер КБЖУ (сборка 53fabc69)
-const CACHE = 'kbju-53fabc69';
-const SHELL = ['./', 'index.html', 'config.js', 'backend-supabase.js', 'vendor/supabase.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge-96.png'];
+// Сервис-воркер КБЖУ (сборка 6dd63ef0)
+const CACHE = 'kbju-6dd63ef0';
+const SHELL = ['./', 'index.html', 'config.js', 'backend-supabase.js', 'vendor/supabase.js', 'manifest.webmanifest', 'icons/icon-192-v2.png', 'icons/icon-512-v2.png', 'icons/badge-96-v2.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => null)))).then(() => self.skipWaiting()));
 });
@@ -24,8 +24,8 @@ self.addEventListener('push', e => {
     body: d.body || '',
     tag: d.tag || 'kbju',
     renotify: !!d.tag,
-    icon: 'icons/icon-192.png',
-    badge: 'icons/badge-96.png',
+    icon: 'icons/icon-192-v2.png',
+    badge: 'icons/badge-96-v2.png',
     data: { url: d.url || './' },
   }));
 });
